@@ -1035,6 +1035,7 @@
   </div>
 </div>
 
+<script src="/audio-timeline.js"></script>
 <script>
   // ============ WebSocket 和音频处理 ============
   let socket;
@@ -1146,48 +1147,54 @@
     return audioCtx;
   }
 
-  /** 开启一条新 track。delayMs 相对前一条 track 的 startTime。 */
+  /** 开启一条新 track。后续 track 必须等前序音频全部解码并排入时间轴后才确定起点。 */
   function beginUtterance(speaker, delayMs, previewText) {
     const ctx = ensureAudioCtx();
-    const now = ctx.currentTime;
-    const prevKey = trackOrder.length > 0 ? trackOrder[trackOrder.length - 1] : null;
-    const prev = prevKey ? tracks.get(prevKey) : null;
-
-    let startAt;
-    if (!prev) {
-      startAt = now;
-    } else if (delayMs > 0) {
-      // 允许 overlap：从前一条 track 起点向后偏移 delayMs
-      startAt = Math.max(now + MIN_LEAD_MS / 1000, prev.startAt + delayMs / 1000);
-    } else {
-      // 接力：等前一条 track 播完再起
-      startAt = Math.max(now + MIN_LEAD_MS / 1000, prev.endAt);
-    }
-
     const key = speaker + '#' + (++trackSeq);
     const track = {
       key,
       speaker,
       nextSeq: 0,
       pending: new Map(),
-      startAt,
-      endAt: startAt,
+      startAt: null,
+      endAt: null,
+      requestedDelayMs: Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0,
       ended: false,
+      totalExpected: null,
       sources: [],
       startsFired: 0,
       chunksReceived: 0,
       previewText,
-      mainCue: null,        // cue-source，到 startAt 时触发主视角切换
+      mainCue: null,
     };
     tracks.set(key, track);
     trackOrder.push(key);
     currentTrackKey = key;
+    resolveTrackStarts();
+    console.log('🎬 track 开 ' + key + ' (now=' + ctx.currentTime.toFixed(3) + ' delayMs=' + delayMs + ')');
+  }
 
-    // 主视角切换：cue-source 绑在计划 startAt 上（AudioContext 时钟），跟 track 声明顺序对齐，
-    // 不受首 chunk decode 快慢影响；后续如遇 chunk 延后起播，会在 drainTrack 里 reschedule。
-    scheduleMainSwitchCue(track);
-
-    console.log('🎬 track 开 ' + key + ' startAt=' + startAt.toFixed(3) + ' (now=' + now.toFixed(3) + ' delayMs=' + delayMs + ')');
+  /** 按声明顺序解析尚未确定的起点；前一条仍在解码时，后续轨道保持等待。 */
+  function resolveTrackStarts() {
+    const ctx = ensureAudioCtx();
+    for (let i = 0; i < trackOrder.length; i++) {
+      const track = tracks.get(trackOrder[i]);
+      if (!track || track.startAt !== null) continue;
+      const previous = i > 0 ? tracks.get(trackOrder[i - 1]) : null;
+      const startAt = window.AudioTimeline.computeStartAt(
+        previous,
+        track.requestedDelayMs,
+        ctx.currentTime,
+        { minLeadMs: MIN_LEAD_MS, maxOverlapMs: 100 }
+      );
+      if (startAt === null) break;
+      track.startAt = startAt;
+      track.endAt = startAt;
+      scheduleMainSwitchCue(track);
+      console.log('🧭 timeline resolved ' + track.key + ' startAt=' + startAt.toFixed(3)
+          + ' previous=' + (previous ? previous.key : 'none'));
+      drainTrack(track);
+    }
   }
 
   /** 把 track 的主视角切换 cue 排到 track.startAt（可反复调用，会取消并重排上一个 cue）。 */
@@ -1260,6 +1267,7 @@
         t.ended = true;
         t.totalExpected = totalChunks;
         drainTrack(t);
+        resolveTrackStarts();
         maybeSignalUserTurnReady();
         return;
       }
@@ -1268,6 +1276,7 @@
 
   /** 按 seq 顺序把 pending 里已 decode 的 chunk 排到 endAt 后。 */
   function drainTrack(track) {
+    if (track.startAt === null) return;
     const ctx = ensureAudioCtx();
     while (track.pending.has(track.nextSeq)) {
       const seq = track.nextSeq;
@@ -1309,6 +1318,7 @@
           + ' nowLead=' + nowLead.toFixed(3)
           + ' now=' + ctx.currentTime.toFixed(3));
     }
+    resolveTrackStarts();
   }
 
   /** 所有 track 都 ended 且所有 chunk 都实际 onended → USER_TURN_READY，并清空。 */
