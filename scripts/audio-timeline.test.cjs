@@ -85,3 +85,33 @@ test('a delayed three-speaker chain cannot collapse into simultaneous starts', (
   const charlieStart = AudioTimeline.computeStartAt(bob, 2700, 5, { maxOverlapMs: 100 });
   assert.equal(charlieStart, bob.endAt - 0.1);
 });
+
+test('async decode completion releases speakers in order and never schedules them together', async () => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const starts = [];
+  const alice = makeTrack({ ended: false, nextSeq: 0, chunksReceived: 1, totalExpected: 1, pending: new Map([[0, 'decode-pending']]), startAt: 2, endAt: 2 });
+  const bob = makeTrack({ ended: false, nextSeq: 0, chunksReceived: 1, totalExpected: 1, pending: new Map([[0, 'decode-pending']]), startAt: null, endAt: null });
+  const charlie = makeTrack({ ended: false, nextSeq: 0, chunksReceived: 1, totalExpected: 1, pending: new Map([[0, 'decode-pending']]), startAt: null, endAt: null });
+
+  assert.equal(AudioTimeline.computeStartAt(alice, 3200, 2), null);
+  await wait(5); // emulate a slow first decode callback
+  alice.pending.clear();
+  alice.nextSeq = 1;
+  alice.ended = true;
+  alice.endAt = 5;
+  bob.startAt = AudioTimeline.computeStartAt(alice, 3200, 2);
+  starts.push(bob.startAt);
+
+  assert.equal(AudioTimeline.computeStartAt(bob, 2700, 2), null);
+  await wait(5); // emulate a second independent decode callback
+  bob.pending.clear();
+  bob.nextSeq = 1;
+  bob.ended = true;
+  bob.endAt = bob.startAt + 2.5;
+  charlie.startAt = AudioTimeline.computeStartAt(bob, 2700, 2);
+  starts.push(charlie.startAt);
+
+  assert.ok(starts[0] > 5);
+  assert.ok(starts[1] > starts[0]);
+  assert.ok(starts[1] - starts[0] > 2);
+});
