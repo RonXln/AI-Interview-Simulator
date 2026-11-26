@@ -83,7 +83,7 @@ test('a delayed three-speaker chain cannot collapse into simultaneous starts', (
   bob.pending.clear();
   bob.nextSeq = 1;
   const charlieStart = AudioTimeline.computeStartAt(bob, 2700, 5, { maxOverlapMs: 100 });
-  assert.equal(charlieStart, bob.endAt - 0.1);
+  assert.equal(charlieStart, bob.startAt + 2.7);
 });
 
 test('async decode completion releases speakers in order and never schedules them together', async () => {
