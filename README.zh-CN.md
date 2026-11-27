@@ -1,6 +1,6 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# AI Interview Simulator
+# AI Group Interview Simulator
 
 这是一个基于 Spring Boot 的实时语音面试模拟器，集成了:
 
