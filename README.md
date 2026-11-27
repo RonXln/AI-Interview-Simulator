@@ -1,6 +1,6 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# AI Interview Simulator
+# AI Group Interview Simulator
 
 A real-time voice interview simulator built with Spring Boot, integrating:
 
